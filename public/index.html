@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Ziera - منصة محادثات فيديو مباشرة ومطابقة فورية عشوائية حول العالم.">
+  <title>Ziera - محادثة فيديو مباشرة</title>
+  <!-- Google Fonts: Outfit (English) & Cairo (Arabic) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <!-- Lucide Icons for premium UI look -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- App Styles -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- App Header -->
+  <header class="app-header">
+    <div class="logo-container">
+      <span class="logo-glow"></span>
+      <h1 class="logo-text">Ziera</h1>
+    </div>
+    <div class="status-badge">
+      <span class="status-dot pulsing"></span>
+      <span id="connection-status">متصل</span>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="app-main">
+    
+    <!-- Video Panel (The Core Area) -->
+    <section class="video-panel">
+      <!-- Swipe Underlay (Visible when dragging up) -->
+      <div class="swipe-underlay">
+        <div class="swipe-indicator">
+          <i data-lucide="chevrons-up" class="swipe-arrow"></i>
+          <span class="swipe-text">اسحب للأعلى لتخطي المحادثة...</span>
+        </div>
+      </div>
+
+      <!-- Remote Video (Full Container) -->
+      <div class="video-container remote-video-container">
+        <video id="remote-video" autoplay playsinline></video>
+        <!-- User Nickname Overlay -->
+        <div class="user-label remote-user-label" id="remote-label">
+          <i data-lucide="user"></i>
+          <span>بانتظار شريك...</span>
+        </div>
+      </div>
+
+      <!-- Local Video (Floating Picture-in-Picture) -->
+      <div class="video-container local-video-container shadow-premium">
+        <video id="local-video" autoplay playsinline muted></video>
+        <div class="user-label local-user-label">
+          <i data-lucide="video"></i>
+          <span>أنت</span>
+        </div>
+      </div>
+
+      <!-- Matchmaking / Scanning Screen Overlay -->
+      <div id="radar-overlay" class="radar-overlay active">
+        <div class="radar-scanner">
+          <div class="radar-circle circle-1"></div>
+          <div class="radar-circle circle-2"></div>
+          <div class="radar-circle circle-3"></div>
+          <div class="radar-line"></div>
+          <div class="avatar-center">
+            <i data-lucide="search" class="search-pulse-icon"></i>
+          </div>
+        </div>
+        <div class="radar-text-container">
+          <h2 id="radar-title">البحث عن شريك...</h2>
+          <p id="radar-subtitle">اسحب أو اضغط التالي للمطابقة الفورية</p>
+        </div>
+      </div>
+
+      <!-- Floating Controls Panel -->
+      <nav class="controls-panel glass-panel" aria-label="أدوات التحكم">
+        <button id="btn-toggle-mic" class="control-btn" title="كتم/تفعيل الميكروفون">
+          <i data-lucide="mic"></i>
+        </button>
+        
+        <button id="btn-toggle-cam" class="control-btn" title="تشغيل/إيقاف الكاميرا">
+          <i data-lucide="video"></i>
+        </button>
+
+        <button id="btn-skip" class="control-btn skip-btn" title="تخطي والمطابقة مع شخص آخر">
+          <i data-lucide="sparkles"></i>
+          <span>التالي (Skip)</span>
+        </button>
+
+        <button id="btn-toggle-chat" class="control-btn" title="فتح/إغلاق الدردشة">
+          <i data-lucide="message-square"></i>
+          <span class="chat-badge" id="chat-badge"></span>
+        </button>
+      </nav>
+    </section>
+
+    <!-- Side Chat Drawer -->
+    <aside id="chat-drawer" class="chat-drawer glass-panel">
+      <div class="chat-header">
+        <h3>الدردشة المباشرة</h3>
+        <button id="btn-close-chat" class="close-chat-btn">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      
+      <!-- Messages Container -->
+      <div class="chat-messages" id="chat-messages">
+        <div class="system-message">
+          مرحباً بك في Ziera! اضغط على "التالي" للبدء بالبحث عن أصدقاء ومحادثتهم فوراً.
+        </div>
+      </div>
+
+      <!-- Message Input Form -->
+      <form id="chat-form" class="chat-form">
+        <input type="text" id="chat-input" placeholder="اكتب رسالة هنا..." autocomplete="off" required>
+        <button type="submit" class="send-message-btn">
+          <i data-lucide="send"></i>
+        </button>
+      </form>
+    </aside>
+
+  </main>
+
+  <!-- Welcome / Welcome Back Overlay Screen -->
+  <div id="welcome-modal" class="welcome-overlay">
+    <div class="welcome-card glass-panel shadow-premium">
+      <div class="welcome-logo">
+        <div class="glow-ring"></div>
+        <span class="logo-large">Z</span>
+      </div>
+      <h2>أهلاً بك في Ziera</h2>
+      <p>اكتشف أشخاصاً جدد ومميزين حول العالم عبر محادثات الفيديو المباشرة بنقرة واحدة.</p>
+      
+      <div class="form-group">
+        <label for="username-input">اسمك المستعار (اختياري)</label>
+        <input type="text" id="username-input" placeholder="مثال: أحمد، سارة..." maxlength="15">
+      </div>
+
+      <button id="btn-start" class="start-app-btn">
+        <span>ابدأ المطابقة الآن</span>
+        <i data-lucide="arrow-left"></i>
+      </button>
+      <div class="welcome-footer">
+        <p>باستخدامك للمنصة، فإنك توافق على شروط الخدمة وتتعهد باحترام الآخرين.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connection / Status Notification toast -->
+  <div id="notification-toast" class="notification-toast">
+    <span id="toast-message">تم الاتصال بالسيرفر</span>
+  </div>
+
+  <!-- Socket.io connection client script -->
+  <script src="/socket.io/socket.io.js"></script>
+  <!-- Main client app script -->
+  <script src="client.js"></script>
+</body>
+</html>
