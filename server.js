@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+const { AccessToken } = require('livekit-server-sdk');
 
 const app = express();
 const server = http.createServer(app);
@@ -9,12 +10,26 @@ const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
 
+// LiveKit Credentials
+const LIVEKIT_URL = process.env.LIVEKIT_URL || 'wss://khalid-zbsxd6gh.livekit.cloud';
+const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || 'APIAajqSpecp9CW';
+const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || 'Sqg5WZrNRm7bbfWFeMCdWlHPpLlZkaPpdth7mPeHcIJA';
+
 // Serve static assets from public directory
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Matchmaking state
 let waitingQueue = [];
 const activeMatches = new Map(); // socket.id -> { partnerId, roomId }
+
+// Helper to generate LiveKit Access Tokens
+async function generateLiveKitToken(roomId, socketId) {
+  const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+    identity: socketId,
+  });
+  token.addGrant({ roomJoin: true, room: roomId });
+  return await token.toJwt();
+}
 
 io.on('connection', (socket) => {
   console.log(`[Socket Connected] ID: ${socket.id}`);
@@ -56,9 +71,21 @@ io.on('connection', (socket) => {
         socket.join(roomId);
         partnerSocket.join(roomId);
 
-        // Notify both clients. One is designated as initiator (creates the WebRTC offer)
-        socket.emit('matched', { partnerId, roomId, initiator: true });
-        partnerSocket.emit('matched', { partnerId: socket.id, roomId, initiator: false });
+        // Generate LiveKit tokens for both matched users and send them
+        Promise.all([
+          generateLiveKitToken(roomId, socket.id),
+          generateLiveKitToken(roomId, partnerId)
+        ]).then(([tokenA, tokenB]) => {
+          socket.emit('matched', { partnerId, roomId, livekitUrl: LIVEKIT_URL, token: tokenA });
+          partnerSocket.emit('matched', { partnerId: socket.id, roomId, livekitUrl: LIVEKIT_URL, token: tokenB });
+        }).catch((err) => {
+          console.error('[LiveKit] Token generation error:', err);
+          activeMatches.delete(socket.id);
+          activeMatches.delete(partnerId);
+          socket.emit('searching');
+          partnerSocket.emit('searching');
+        });
+
       } else {
         // Partner disconnected while waiting. Put this user back in queue.
         console.log(`[Queue Error] Partner ${partnerId} disconnected before matchmaking completed. Re-queuing ${socket.id}`);
@@ -72,25 +99,6 @@ io.on('connection', (socket) => {
       socket.emit('searching');
       console.log(`[Queue Status] Queue length: ${waitingQueue.length}`);
     }
-  });
-
-  // 2. Signaling Relay (SDP offer/answer, ICE Candidates)
-  socket.on('signal', (data) => {
-    const { to, sdp, candidate } = data;
-    
-    // Security check: Verify they are actually matched
-    const match = activeMatches.get(socket.id);
-    if (!match || match.partnerId !== to) {
-      console.warn(`[Signaling Warning] Unauthorized signaling attempt from ${socket.id} to ${to}`);
-      return;
-    }
-
-    // Relay the signal to partner
-    io.to(to).emit('signal', {
-      from: socket.id,
-      sdp,
-      candidate
-    });
   });
 
   // 3. Text Message Relay

@@ -29,12 +29,11 @@ const btnToggleMic = document.getElementById('btn-toggle-mic');
 const btnToggleCam = document.getElementById('btn-toggle-cam');
 const btnSkip = document.getElementById('btn-skip');
 
-// WebRTC State Variables
+// LiveKit State Variables
 let localStream = null;
-let peerConnection = null;
+let livekitRoom = null;
 let matchedPartnerId = null;
 let currentRoomId = null;
-let isInitiator = false;
 
 // Media Settings State
 let isMicMuted = false;
@@ -53,15 +52,6 @@ const dragThreshold = -120; // Skip if dragged up by 120px
 
 // Initialize Lucide Icons
 lucide.createIcons();
-
-// ICE Server Configuration (Using Google public STUN servers for standard NAT traversal)
-const rtcConfig = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' }
-  ]
-};
 
 /* ==========================================================================
    Welcome & Initialization
@@ -232,12 +222,11 @@ function startSearch() {
 
 // Listen for matched state
 socket.on('matched', async (data) => {
-  const { partnerId, roomId, initiator } = data;
-  console.log(`[Socket] Matched in Room: ${roomId}. Initiator: ${initiator}`);
+  const { partnerId, roomId, livekitUrl, token } = data;
+  console.log(`[Socket] Matched in Room: ${roomId}. Joining LiveKit SFU...`);
   
   matchedPartnerId = partnerId;
   currentRoomId = roomId;
-  isInitiator = initiator;
 
   // Add TikTok-style slide-up animation class
   remoteVideoContainer.classList.add('slide-up-in');
@@ -253,8 +242,8 @@ socket.on('matched', async (data) => {
   
   showToast('تمت مطابقتك! بدء الاتصال الفوري...');
 
-  // Setup Peer connection
-  await setupPeerConnection();
+  // Connect to LiveKit Room
+  await setupLiveKitRoom(livekitUrl, token);
 });
 
 // Listen for peer departure
@@ -285,98 +274,86 @@ socket.on('disconnect', () => {
 });
 
 /* ==========================================================================
-   WebRTC Connection Logic
+   LiveKit Connection & Room Logic
    ========================================================================== */
 
-async function setupPeerConnection() {
+async function setupLiveKitRoom(livekitUrl, token) {
   resetRTCStateOnly(); // Clear previous connection if exists
 
-  peerConnection = new RTCPeerConnection(rtcConfig);
-
-  // 1. Add local media tracks to RTC connection
-  if (localStream) {
-    localStream.getTracks().forEach(track => {
-      peerConnection.addTrack(track, localStream);
-    });
-    console.log('[WebRTC] Local tracks added.');
-  }
-
-  // 2. Event: Handle remote tracks arriving
-  peerConnection.ontrack = (event) => {
-    console.log('[WebRTC] Received remote video/audio track.');
-    if (event.streams && event.streams[0]) {
-      remoteVideo.srcObject = event.streams[0];
-    }
-  };
-
-  // 3. Event: Ice candidates discovery
-  peerConnection.onicecandidate = (event) => {
-    if (event.candidate) {
-      console.log('[WebRTC] Sending discovered ICE candidate.');
-      socket.emit('signal', {
-        to: matchedPartnerId,
-        candidate: event.candidate
-      });
-    }
-  };
-
-  // 4. Create WebRTC offer if initiator
-  if (isInitiator) {
-    try {
-      console.log('[WebRTC] Initiator generating SDP offer...');
-      const offer = await peerConnection.createOffer();
-      await peerConnection.setLocalDescription(offer);
-      
-      socket.emit('signal', {
-        to: matchedPartnerId,
-        sdp: offer
-      });
-    } catch (err) {
-      console.error('[WebRTC] Error generating local offer SDP:', err);
-    }
-  }
-}
-
-// Receive signal packets from partner via Socket server
-socket.on('signal', async (data) => {
-  const { sdp, candidate } = data;
-
-  if (!peerConnection) {
-    console.warn('[WebRTC] Signal received but PeerConnection is not initialized.');
-    return;
-  }
-
   try {
-    if (sdp) {
-      console.log(`[WebRTC] Received SDP Description type: ${sdp.type}`);
-      await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
-      
-      // If we received an offer, we must reply with an answer
-      if (sdp.type === 'offer') {
-        const answer = await peerConnection.createAnswer();
-        await peerConnection.setLocalDescription(answer);
-        socket.emit('signal', {
-          to: matchedPartnerId,
-          sdp: answer
-        });
+    // Create new LiveKit Room instance using global LivekitClient UMD
+    livekitRoom = new LivekitClient.Room({
+      adaptiveStream: true,
+      dynacast: true,
+      publishDefaults: {
+        videoSimulcast: true
       }
-    } else if (candidate) {
-      console.log('[WebRTC] Adding remote ICE candidate.');
-      await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+    });
+
+    // Event: Track Subscribed (Remote participant's video or audio is received)
+    livekitRoom.on(LivekitClient.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      console.log(`[LiveKit] Remote track subscribed: ${track.kind} from ${participant.identity}`);
+      
+      if (track.kind === LivekitClient.Track.Kind.Video) {
+        track.attach(remoteVideo);
+      } else if (track.kind === LivekitClient.Track.Kind.Audio) {
+        const audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        document.body.appendChild(audioEl);
+        track.attach(audioEl);
+        
+        // Track element so we can detach and remove it on unsubscribe
+        track.attachedAudioEl = audioEl;
+      }
+    });
+
+    // Event: Track Unsubscribed
+    livekitRoom.on(LivekitClient.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+      console.log(`[LiveKit] Remote track unsubscribed: ${track.kind}`);
+      track.detach();
+      
+      if (track.attachedAudioEl) {
+        track.attachedAudioEl.remove();
+        delete track.attachedAudioEl;
+      }
+    });
+
+    // 1. Connect to LiveKit SFU Cloud
+    console.log('[LiveKit] Connecting to server room...');
+    await livekitRoom.connect(livekitUrl, token);
+    console.log('[LiveKit] Connected to room successfully!');
+
+    // 2. Publish local camera and microphone stream
+    if (localStream) {
+      const videoTrack = localStream.getVideoTracks()[0];
+      const audioTrack = localStream.getAudioTracks()[0];
+
+      if (videoTrack) {
+        const localVideoTrack = new LivekitClient.LocalVideoTrack(videoTrack);
+        await livekitRoom.localParticipant.publishTrack(localVideoTrack);
+        console.log('[LiveKit] Published local video track.');
+      }
+
+      if (audioTrack) {
+        const localAudioTrack = new LivekitClient.LocalAudioTrack(audioTrack);
+        await livekitRoom.localParticipant.publishTrack(localAudioTrack);
+        console.log('[LiveKit] Published local audio track.');
+      }
     }
   } catch (err) {
-    console.error('[WebRTC] Error handling signal data:', err);
+    console.error('[LiveKit] Error connecting to room:', err);
+    showToast('خطأ في الاتصال بسيرفر البث.');
   }
-});
+}
 
 /* ==========================================================================
    Clean Up and Resets
    ========================================================================== */
 
 function resetRTCStateOnly() {
-  if (peerConnection) {
-    peerConnection.close();
-    peerConnection = null;
+  if (livekitRoom) {
+    livekitRoom.disconnect();
+    livekitRoom = null;
   }
 }
 
